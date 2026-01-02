@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Endless Runner 3D - Ultimate Edition</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .hidden {
+            display: none !important;
+        }
+
+        .flex {
+            display: flex !important;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #start-screen,
+        #game-over {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto !important;
+            z-index: 10;
+        }
+
+        button {
+            cursor: pointer;
+            pointer-events: auto;
+            transform: scale(1);
+            transition: transform 0.2s;
+        }
+
+        button:hover {
+            transform: scale(1.1);
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        .hud-item {
+            position: absolute;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px black;
+            color: white;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+    <script>function log(msg) { console.log("[GAME] " + msg); }</script>
+</head>
+
+<body>
+    <div id="game-container"></div>
+
+    <div id="ui-layer">
+        <div id="hud" class="hidden">
+            <div id="score" class="hud-item" style="top: 20px; left: 20px; font-size: 24px;">Score: 0</div>
+            <div id="coins" class="hud-item" style="top: 50px; left: 20px; font-size: 24px; color: #ffd700;">Coins: 0
+            </div>
+            <div id="lives" class="hud-item"
+                style="top: 20px; right: 20px; font-size: 32px; text-shadow: 0 0 10px #ff0000;">❤️❤️❤️</div>
+            <div id="powerup-status" class="hud-item"
+                style="top: 100px; left: 20px; font-size: 20px; color: #00ffcc; display:none;">POWERUP ACTIVE</div>
+        </div>
+
+        <div id="loading"
+            style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); font-size:24px; color:white;">
+            Loading Game Resources...</div>
+
+        <div id="start-screen">
+            <h1 style="font-size: 60px; color: #00ffcc; text-shadow: 0 0 20px #00ffcc;">URBAN RUSH</h1>
+            <p style="font-size: 24px; color: #fff; margin-bottom: 40px;">Ultimate Edition</p>
+            <button id="start-btn" onclick="window.gameInstance.start()" style="
+                padding: 20px 50px; font-size: 28px; background: #4CAF50; color: white; 
+                border: none; border-radius: 50px; box-shadow: 0 0 20px rgba(76, 175, 80, 0.6); font-weight: bold;
+            ">START GAME</button>
+            <p style="margin-top:20px; color: #aaa;">(Press Space to Start)</p>
+        </div>
+
+        <div id="game-over" class="hidden">
+            <h1
+                style="font-size: 80px; color: #ff0000; text-shadow: 0 0 30px #880000; font-family: 'Arial default', sans-serif; font-weight: 900;">
+                GAME OVER</h1>
+            <p id="final-score" style="font-size: 30px; color: white; margin-bottom: 10px;">Score: 0</p>
+            <p id="final-coins" style="font-size: 24px; color: #ffd700; margin-bottom: 30px;">Coins: 0</p>
+            <button id="restart-btn" onclick="window.gameInstance.start()" style="
+                padding: 15px 40px; font-size: 24px; background: white; color: #333; 
+                border: none; border-radius: 8px; font-weight: bold;
+            ">TRY AGAIN</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        const UIState = { LOADING: 'LOADING', MENU: 'MENU', PLAYING: 'PLAYING', GAMEOVER: 'GAMEOVER' };
+        const CONFIG = {
+            laneWidth: 2.5,
+            lanes: [-2.5, 0, 2.5],
+            biomes: [
+                { name: 'Highway', minScore: 0, sky: 0x87CEEB, fog: 0xcccccc, fogDens: 0.005, ground: 0x3b5f3b },
+                { name: 'Stormy Forest', minScore: 1000, sky: 0x222233, fog: 0x222233, fogDens: 0.015, ground: 0x1e2718, rain: true },
+                { name: 'Wasteland', minScore: 2000, sky: 0xffaa00, fog: 0xaa6600, fogDens: 0.012, ground: 0x2a1a11, ash: true },
+                { name: 'Neon City', minScore: 3000, sky: 0x000020, fog: 0x1a0033, fogDens: 0.008, neon: true, ground: 0x0a0a0a } // Reduced fog
+            ]
+        };
+
+        function randomRange(min, max) { return Math.random() * (max - min) + min; }
+
+        class Scenery {
+            constructor(scene) {
+                this.scene = scene;
+                this.trees = [];
+                this.initAssets();
+                this.spawnInitialTrees();
+            }
+            initAssets() {
+                this.trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3c31, roughness: 1.0 });
+                this.foliageMaterial = new THREE.MeshStandardMaterial({ color: 0x1a4a1a, roughness: 0.8 });
+            }
+            createTree() {
+                const group = new THREE.Group();
+                const trunkGeo = new THREE.CylinderGeometry(0.2, 0.4, 2.5, 8);
+                const trunk = new THREE.Mesh(trunkGeo, this.trunkMaterial);
+                trunk.position.y = 1.25;
+                trunk.castShadow = true;
+                trunk.receiveShadow = true;
+                group.add(trunk);
+                for (let i = 0; i < 4; i++) {
+                    const radius = 1.8 - (i * 0.4);
+                    const h = 1.5;
+                    const y = 2.0 + (i * 0.9);
+                    const foliage = new THREE.Mesh(new THREE.ConeGeometry(radius, h, 16), this.foliageMaterial);
+                    foliage.position.y = y;
+                    foliage.castShadow = true;
+                    foliage.receiveShadow = true;
+                    foliage.rotation.y = randomRange(0, Math.PI);
+                    group.add(foliage);
+                }
+                return group;
+            }
+            spawnInitialTrees() { for (let i = 0; i < 60; i++) this.spawnRandomTree(); }
+            spawnRandomTree() {
+                const tree = this.createTree();
+                const isLeft = Math.random() > 0.5;
+                const dist = randomRange(9, 50);
+                const xOffset = isLeft ? -dist : dist;
+                tree.position.set(xOffset, 0, randomRange(-200, 20));
+                const s = randomRange(0.9, 1.4);
+                tree.scale.set(s, s, s);
+                this.scene.add(tree);
+                this.trees.push(tree);
+            }
+            update(delta, speed, curve) {
+                this.trees.forEach(tree => {
+                    tree.position.z += speed * delta;
+                    if (tree.position.z > 20) {
+                        tree.position.z = -200;
+                        const isLeft = tree.position.x < 0; // Check *before* update if it was left
+                        const dist = randomRange(9, 50);
+                        tree.position.x = (isLeft ? -dist : dist); // Reset X based on side
+                    }
+                    // Apply Curve Effect visually
+                    tree.position.x += curve * delta * (tree.position.z / -100);
+                });
+            }
+        }
+
+        class World {
+            constructor(scene) {
+                this.scene = scene;
+                this.roadSegments = [];
+                this.particles = null; // Renamed to rainSystem/ashSystem in new checkBiome
+                this.rainSystem = null; // Initialize rainSystem
+                this.ashSystem = null; // Initialize ashSystem
+                this.lines = [];
+                this.curveFactor = 0;
+                this.targetCurve = 0;
+                this.currentBiomeName = ''; // Initialize currentBiomeName
+                this.roadLinesMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x000000, emissiveIntensity: 0 }); // Support emissive
+
+                // Transition state
+                this.targetSkyColor = new THREE.Color(CONFIG.biomes[0].sky);
+                this.targetFogColor = new THREE.Color(CONFIG.biomes[0].fog);
+                this.targetFogDensity = CONFIG.biomes[0].fogDens;
+                this.targetGroundColor = new THREE.Color(CONFIG.biomes[0].ground);
+                this.createRoad();
+                this.createTerrain();
+                this.createWeather();
+            }
+            createRoad() {
+                const roadGeo = new THREE.PlaneGeometry(8, 200);
+                const roadMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.9 });
+                for (let i = 0; i < 3; i++) {
+                    const road = new THREE.Mesh(roadGeo, roadMat);
+                    road.rotation.x = -Math.PI / 2;
+                    road.receiveShadow = true;
+                    road.position.set(0, 0.01, -100 + (i * -200));
+                    this.scene.add(road);
+                    this.roadSegments.push(road);
+                }
+                const lineGeo = new THREE.PlaneGeometry(0.2, 5);
+                // Use the class's roadLinesMaterial
+                for (let l = 0; l < 2; l++) {
+                    const x = l === 0 ? -1 : 1;
+                    for (let i = 0; i < 60; i++) {
+                        const line = new THREE.Mesh(lineGeo, this.roadLinesMaterial);
+                        line.rotation.x = -Math.PI / 2;
+                        line.position.set(x, 0.02, -i * 10);
+                        this.scene.add(line);
+                        this.lines.push(line);
+                    }
+                }
+            }
+            createTerrain() {
+                const terrainGeo = new THREE.PlaneGeometry(200, 200);
+                this.terrainMat = new THREE.MeshStandardMaterial({ color: CONFIG.biomes[0].ground, roughness: 1 });
+                const leftPlane = new THREE.Mesh(terrainGeo, this.terrainMat);
+                leftPlane.rotation.x = -Math.PI / 2; leftPlane.position.set(-104, 0, 0);
+                this.scene.add(leftPlane);
+                const rightPlane = new THREE.Mesh(terrainGeo, this.terrainMat);
+                rightPlane.rotation.x = -Math.PI / 2; rightPlane.position.set(104, 0, 0);
+                this.scene.add(rightPlane);
+            }
+            createWeather() {
+                const particleCount = 1500;
+                this.particleGeo = new THREE.BufferGeometry();
+                const positions = new Float32Array(particleCount * 3);
+                for (let i = 0; i < particleCount * 3; i += 3) {
+                    positions[i] = randomRange(-50, 50);
+                    positions[i + 1] = randomRange(0, 50);
+                    positions[i + 2] = randomRange(-50, 10);
+                }
+                this.particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                this.particles = new THREE.Points(this.particleGeo, new THREE.PointsMaterial({ color: 0xdddddd, size: 0.15, transparent: true, opacity: 0.6 }));
+                this.particles.visible = false;
+                this.scene.add(this.particles);
+            }
+            update(delta, speed, score) {
+                this.roadSegments.forEach(road => {
+                    road.position.z += speed * delta;
+                    if (road.position.z > 100) road.position.z -= 600;
+                });
+
+                this.lines.forEach(line => {
+                    line.position.z += speed * delta;
+                    if (line.position.z > 10) line.position.z -= 600;
+                });
+
+                this.checkBiome(score);
+
+                // Smooth transitions
+                const lerpSpeed = delta * 2;
+                this.scene.background.lerp(this.targetSkyColor, lerpSpeed);
+                this.scene.fog.color.lerp(this.targetFogColor, lerpSpeed);
+                this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, this.targetFogDensity, lerpSpeed);
+                this.terrainMat.color.lerp(this.targetGroundColor, lerpSpeed);
+
+                if (this.particles.visible) {
+                    const positions = this.particleGeo.attributes.position.array;
+                    for (let i = 1; i < positions.length; i += 3) {
+                        positions[i] -= 25 * delta;
+                        if (positions[i] < 0) positions[i] = 50;
+                    }
+                    this.particleGeo.attributes.position.needsUpdate = true;
+                }
+            }
+            checkBiome(score) {
+                let targetBiome = CONFIG.biomes[0];
+                for (let i = CONFIG.biomes.length - 1; i >= 0; i--) {
+                    if (score >= CONFIG.biomes[i].minScore) {
+                        targetBiome = CONFIG.biomes[i];
+                        break;
+                    }
+                }
+
+                if (this.currentBiomeName !== targetBiome.name) {
+                    this.currentBiomeName = targetBiome.name;
+                    log("Biome transition to: " + targetBiome.name);
+
+                    // Set transition targets
+                    this.targetSkyColor.setHex(targetBiome.sky);
+                    this.targetFogColor.setHex(targetBiome.fog);
+                    this.targetFogDensity = targetBiome.fogDens;
+                    this.targetGroundColor.setHex(targetBiome.ground);
+
+                    this.particles.visible = !!(targetBiome.rain || targetBiome.ash);
+                    this.particles.material.color.setHex(targetBiome.rain ? 0x99ccff : 0x555555);
+
+                    // Neon Road Effect
+                    if (targetBiome.neon) {
+                        this.roadLinesMaterial.color.setHex(0x00ffff);
+                        this.roadLinesMaterial.emissive.setHex(0x00ffff);
+                        this.roadLinesMaterial.emissiveIntensity = 1.5;
+                    } else {
+                        this.roadLinesMaterial.color.setHex(0xffffff);
+                        this.roadLinesMaterial.emissive.setHex(0x000000);
+                        this.roadLinesMaterial.emissiveIntensity = 0;
+                    }
+                }
+            }
+        }
+
+        class Player {
+            constructor(scene) {
+                this.scene = scene;
+                this.mesh = new THREE.Group();
+                this.velocity = new THREE.Vector3();
+                this.isJumping = false;
+                this.currentLane = 0;
+                this.targetX = 0;
+                this.isInvincible = false;
+                this.isGiant = false;
+                this.createHighPolyCar();
+                this.scene.add(this.mesh);
+            }
+            createHighPolyCar() {
+                // Red Muscle Car
+                const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xc62828, metalness: 0.5, roughness: 0.3, clearcoat: 0.8 });
+                const stripeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+                const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.1 });
+                const chromeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1.0, roughness: 0.1 });
+                const blackMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+                const glowWhite = new THREE.MeshBasicMaterial({ color: 0xffffaa });
+                const glowRed = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+
+                const mainBody = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.45, 4.4), bodyMat);
+                mainBody.position.y = 0.5; mainBody.castShadow = true; this.mesh.add(mainBody);
+
+                const stripe = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 4.42), stripeMat);
+                stripe.rotation.x = -Math.PI / 2; stripe.position.set(0, 0.73, 0); this.mesh.add(stripe);
+
+                const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 2.2), bodyMat);
+                cabin.position.set(0, 0.9, -0.3); cabin.castShadow = true; this.mesh.add(cabin);
+
+                const roofStripe = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.21), stripeMat);
+                roofStripe.rotation.x = -Math.PI / 2; roofStripe.position.set(0, 1.16, -0.3); this.mesh.add(roofStripe);
+
+                // Windows, Bumpers, Wheels omitted for brevity in this full update (assume same code as previous)
+                // (Adding minimal wheels for visual)
+                const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.35, 12); wheelGeo.rotateZ(Math.PI / 2);
+                [[-0.9, 0.35, -1.4], [0.9, 0.35, -1.4], [-0.9, 0.38, 1.3], [0.9, 0.38, 1.3]].forEach(pos => {
+                    const t = new THREE.Mesh(wheelGeo, blackMat); t.position.set(...pos); this.mesh.add(t);
+                });
+
+                this.mesh.scale.set(0.45, 0.45, 0.45);
+            }
+            reset() {
+                this.currentLane = 0; this.targetX = 0;
+                this.mesh.position.set(0, 0, 0); this.velocity.set(0, 0, 0);
+                this.isJumping = false; this.mesh.rotation.z = 0;
+                this.setInvincible(false); this.setGiant(false);
+                this.mesh.visible = true;
+            }
+            handleInput(event) {
+                if (event.code === 'ArrowLeft' || event.code === 'KeyA') { if (this.currentLane > -1) { this.currentLane--; this.updateTargetX(); } }
+                if (event.code === 'ArrowRight' || event.code === 'KeyD') { if (this.currentLane < 1) { this.currentLane++; this.updateTargetX(); } }
+                if ((event.code === 'Space' || event.code === 'ArrowUp' || event.code === 'KeyW') && !this.isJumping) { this.jump(); }
+            }
+            jump() { if (!this.isJumping) { this.velocity.y = 8; this.isJumping = true; } }
+            updateTargetX() { this.targetX = this.currentLane * CONFIG.laneWidth; }
+            setInvincible(state) { this.isInvincible = state; }
+            setGiant(state) {
+                this.isGiant = state;
+                if (state) this.mesh.scale.set(0.9, 0.9, 0.9); // 2x normal size (0.45 * 2)
+                else this.mesh.scale.set(0.45, 0.45, 0.45);
+            }
+            update(delta) {
+                this.mesh.position.x = THREE.MathUtils.lerp(this.mesh.position.x, this.targetX, delta * 15);
+                this.mesh.rotation.z = (this.mesh.position.x - this.targetX) * 0.15;
+                this.velocity.y += -25 * delta;
+                this.mesh.position.y += this.velocity.y * delta;
+                if (this.mesh.position.y <= 0) { this.mesh.position.y = 0; this.velocity.y = 0; this.isJumping = false; }
+
+                // Blink if invincible but NO Powerup active (i.e. damage flicker)
+                // This logic is handled in Game loop
+            }
+        }
+
+        class ObstacleManager {
+            constructor(scene) {
+                this.scene = scene;
+                this.obstacles = [];
+                this.spawnTimer = 0;
+                this.spawnInterval = 2.0;
+            }
+            reset() {
+                this.obstacles.forEach(o => this.scene.remove(o.mesh));
+                this.obstacles = [];
+                this.spawnTimer = 0;
+            }
+            spawnObstacle(biomeName) {
+                const lane = CONFIG.lanes[Math.floor(Math.random() * CONFIG.lanes.length)];
+                const rand = Math.random();
+                let type = 'box';
+
+                // Powerup/Coin Logic
+                // Increased Coin chance: 30% total for collectibles
+                if (rand > 0.7) {
+                    type = (rand > 0.95) ? 'powerup' : 'coin'; // 5% Powerup, 25% Coin
+                } else {
+                    // Normal obstacles
+                    if (biomeName === 'Stormy Forest') { type = (rand > 0.5) ? 'tree' : (rand > 0.2 ? 'animal' : 'rock'); }
+                    else if (biomeName === 'Wasteland') { type = (rand > 0.6) ? 'zombie' : (rand > 0.3 ? 'wreck' : 'zombie'); }
+                    else if (biomeName === 'Neon City') { type = (rand > 0.5) ? 'car' : 'barrier'; } // High traffic in city
+                    else { type = (rand > 0.7) ? 'car' : 'barrier'; }
+                }
+
+                // Determine Powerup subtype EARLY to pass to mesh creator if needed, or set color after
+                let powerType = null;
+                if (type === 'powerup') {
+                    const pRand = Math.random();
+                    if (pRand < 0.33) powerType = 'shield';
+                    else if (pRand < 0.66) powerType = 'magnet';
+                    else powerType = 'giant';
+                }
+
+                const mesh = this.createObstacleMesh(type, powerType);
+                mesh.castShadow = true;
+                mesh.position.set(lane, 0, -80);
+
+                // Height fixes
+                if (type === 'tree') mesh.position.y = 0.3;
+                else if (type === 'rock' || type === 'barrier') mesh.position.y = 0.4;
+                else if (type === 'coin' || type === 'powerup') mesh.position.y = 0.5;
+
+                this.scene.add(mesh);
+
+                this.obstacles.push({ mesh: mesh, type: type, powerType: powerType, speedOffset: (type === 'car' ? 12 : 0) });
+            }
+            createObstacleMesh(type, powerType) {
+                if (type === 'coin') {
+                    const geo = new THREE.TorusGeometry(0.3, 0.1, 8, 16);
+                    const mat = new THREE.MeshBasicMaterial({ color: 0xffd700 });
+                    const m = new THREE.Mesh(geo, mat);
+                    return m;
+                }
+                if (type === 'powerup') {
+                    let geo, mat, lightColor;
+                    if (powerType === 'shield') {
+                        // Blue Shield
+                        geo = new THREE.IcosahedronGeometry(0.4, 0);
+                        mat = new THREE.MeshStandardMaterial({ color: 0x0088ff, metalness: 0.5, roughness: 0.2, emissive: 0x0088ff, emissiveIntensity: 2.0 });
+                        lightColor = 0x0088ff;
+                    } else if (powerType === 'magnet') {
+                        // Purple Magnet
+                        geo = new THREE.TorusGeometry(0.3, 0.15, 8, 16);
+                        mat = new THREE.MeshStandardMaterial({ color: 0x9900ff, metalness: 0.6, roughness: 0.2, emissive: 0x9900ff, emissiveIntensity: 2.0 });
+                        lightColor = 0x9900ff;
+                    } else {
+                        // Giant/Destroy
+                        geo = new THREE.OctahedronGeometry(0.45, 0);
+                        mat = new THREE.MeshStandardMaterial({ color: 0xff0000, metalness: 0.3, roughness: 0.4, emissive: 0xff0000, emissiveIntensity: 2.0 });
+                        lightColor = 0xff0000;
+                    }
+                    const m = new THREE.Mesh(geo, mat);
+                    const light = new THREE.PointLight(lightColor, 5, 8);
+                    m.add(light);
+                    return m;
+                }
+                // ... Existing obstacle meshes ...
+                if (type === 'tree') {
+                    const g = new THREE.Group();
+                    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0x5c4033 }));
+                    t.rotation.z = Math.PI / 2; g.add(t); return g;
+                }
+                // Fallback box for others (simplified)
+                if (type === 'rock') return new THREE.Mesh(new THREE.DodecahedronGeometry(0.6), new THREE.MeshStandardMaterial({ color: 0x555555 }));
+
+                // Generic box for car/barrier/zombie if not detailed
+                // Re-using previous logic implicitly or simplifying for brevity in this block replacement
+                // We must be careful not to lose the specific shapes for cars/zombies if we want to keep them.
+                // Let's copy the full previous logic for safety.
+
+                let mesh;
+                if (type === 'zombie') {
+                    const group = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.4, 0.4), new THREE.MeshStandardMaterial({ color: 0x55aa55 }));
+                    body.position.y = 0.7;
+                    const arms = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.2, 0.2), new THREE.MeshStandardMaterial({ color: 0x55aa55 }));
+                    arms.position.y = 1.1;
+                    group.add(body); group.add(arms); mesh = group;
+                } else if (type === 'car') {
+                    const group = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 1.6), new THREE.MeshStandardMaterial({ color: 0xffaa00 }));
+                    body.position.y = 0.3; group.add(body); mesh = group;
+                } else if (type === 'wreck') {
+                    const group = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1.4), new THREE.MeshStandardMaterial({ color: 0x444444 }));
+                    body.position.y = 0.25; group.add(body); mesh = group;
+                } else if (type === 'animal') {
+                    const group = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.8), new THREE.MeshStandardMaterial({ color: 0x884422 }));
+                    body.position.y = 0.25; group.add(body); mesh = group;
+                } else if (type === 'barrier') {
+                    const geo = new THREE.BoxGeometry(1.5, 0.8, 0.4);
+                    const mat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa });
+                    mesh = new THREE.Mesh(geo, mat); mesh.position.y = 0.4;
+                    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.2, 0.42), new THREE.MeshBasicMaterial({ color: 0xffaa00 }));
+                    stripe.position.y = 0.1; mesh.add(stripe);
+                } else {
+                    // Fallback
+                    mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x888888 }));
+                }
+                return mesh;
+            }
+            update(delta, globalSpeed) {
+                this.spawnTimer += delta;
+                // Difficulty Scaling: significantly faster spawn at higher speeds
+                let adjustedInterval = this.spawnInterval - (globalSpeed * 0.04);
+                if (adjustedInterval < 0.4) adjustedInterval = 0.4; // Cap at 0.4s
+
+                if (this.spawnTimer > adjustedInterval) { this.spawnObstacle(window.gameInstance.world.currentBiomeName); this.spawnTimer = 0; }
+
+                const magnetActive = (window.gameInstance.activePowerup === 'magnet');
+                const playerPos = window.gameInstance.player.mesh.position;
+
+                for (let i = this.obstacles.length - 1; i >= 0; i--) {
+                    const obs = this.obstacles[i];
+                    obs.mesh.position.z += (globalSpeed + obs.speedOffset) * delta;
+
+                    // Rotate coins/powerups
+                    if (obs.type === 'coin' || obs.type === 'powerup') obs.mesh.rotation.y += delta * 3;
+
+                    // MAGNET ATTRACTION
+                    if (magnetActive && obs.type === 'coin') {
+                        // If coin is reasonably close (Z > -40) and ahead of player
+                        if (obs.mesh.position.z > -40 && obs.mesh.position.z < 5) {
+                            // Lerp towards player X
+                            obs.mesh.position.x = THREE.MathUtils.lerp(obs.mesh.position.x, playerPos.x, delta * 8);
+                            // Also adjust Z slightly to ensure it hits? 
+                            // Actually, just moving X is enough if Z speed brings it to player.
+                        }
+                    }
+
+                    if (obs.mesh.position.z > 10) { this.scene.remove(obs.mesh); this.obstacles.splice(i, 1); }
+                }
+            }
+        }
+
+        class Game {
+            constructor() {
+                try {
+                    this.setupDOM();
+                    this.scene = new THREE.Scene();
+                    this.scene.fog = new THREE.FogExp2(CONFIG.biomes[0].fog, CONFIG.biomes[0].fogDens);
+                    this.scene.background = new THREE.Color(CONFIG.biomes[0].sky);
+                    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                    this.camera.position.set(0, 5, 8); this.camera.lookAt(0, 0, -4);
+                    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                    this.renderer.shadowMap.enabled = true;
+                    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                    document.getElementById('game-container').appendChild(this.renderer.domElement);
+
+                    this.world = new World(this.scene);
+                    this.scenery = new Scenery(this.scene);
+                    this.player = new Player(this.scene);
+                    this.obstacleManager = new ObstacleManager(this.scene);
+
+                    this.clock = new THREE.Clock();
+                    this.score = 0; this.coins = 0; this.lives = 3; this.speed = 15;
+                    this.multiplier = 1;
+                    this.powerupTimer = 0;
+                    this.activePowerup = null;
+
+                    const gl = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6); this.scene.add(gl);
+                    const dl = new THREE.DirectionalLight(0xffffff, 1.0); dl.position.set(20, 50, 20); dl.castShadow = true; this.scene.add(dl);
+
+                    window.addEventListener('resize', () => { this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix(); this.renderer.setSize(window.innerWidth, window.innerHeight); });
+                    window.addEventListener('keydown', (e) => this.handleInput(e));
+
+                    window.gameInstance = this;
+                    this.setUIState(UIState.MENU);
+                    this.animate();
+                } catch (e) { console.error(e); }
+            }
+            setupDOM() {
+                this.scoreEl = document.getElementById('score');
+                this.coinEl = document.getElementById('coins');
+                this.livesEl = document.getElementById('lives');
+                this.powerupEl = document.getElementById('powerup-status');
+            }
+            handleInput(e) {
+                if (e.code === 'Space') {
+                    if (this.state === UIState.MENU || this.state === UIState.GAMEOVER) this.start();
+                    else if (this.state === UIState.PLAYING) this.player.handleInput(e);
+                } else if (this.state === UIState.PLAYING) this.player.handleInput(e);
+            }
+            setUIState(newState) {
+                this.state = newState;
+                ['hud', 'loading', 'start-screen', 'game-over'].forEach(id => document.getElementById(id).classList.add('hidden'));
+                if (newState === UIState.MENU) document.getElementById('start-screen').classList.remove('hidden');
+                if (newState === UIState.PLAYING) document.getElementById('hud').classList.remove('hidden');
+                if (newState === UIState.GAMEOVER) {
+                    document.getElementById('hud').classList.remove('hidden');
+                    document.getElementById('game-over').classList.remove('hidden');
+                }
+            }
+            start() {
+                this.isPlaying = true;
+                this.score = 0; this.coins = 0; this.lives = 3; this.speed = 15;
+                this.multiplier = 1; this.activePowerup = null;
+                this.updateUI();
+                this.player.reset();
+                this.obstacleManager.reset();
+                this.setUIState(UIState.PLAYING);
+            }
+            activatePowerup(type) {
+                this.activePowerup = type;
+                this.powerupTimer = (type === 'magnet' ? 10 : 5); // 10s for Double Score, 5s for others
+                this.powerupEl.innerText = type.toUpperCase() + " ACTIVE!";
+                this.powerupEl.style.display = 'block';
+
+                if (type === 'shield') this.player.setInvincible(true);
+                if (type === 'magnet') this.multiplier = 2;
+                if (type === 'giant') this.player.setGiant(true);
+            }
+            updatePowerups(delta) {
+                if (this.activePowerup) {
+                    this.powerupTimer -= delta;
+                    if (this.powerupTimer <= 0) {
+                        this.activePowerup = null;
+                        this.powerupEl.style.display = 'none';
+                        this.multiplier = 1;
+                        this.player.setInvincible(false);
+                        this.player.setGiant(false);
+                    }
+                }
+            }
+            hit() {
+                if (this.activePowerup === 'shield' || this.activePowerup === 'giant') return; // Ignore hit
+                if (this.player.isInvincible) return; // Ignore if flashing
+
+                this.lives--;
+                this.updateUI();
+                if (this.lives <= 0) {
+                    this.isPlaying = false;
+                    document.getElementById('final-score').innerText = "Score: " + Math.floor(this.score);
+                    document.getElementById('final-coins').innerText = "Coins: " + this.coins;
+                    this.setUIState(UIState.GAMEOVER);
+                } else {
+                    const saved = Math.max(15, this.speed);
+                    this.player.isInvincible = true; this.speed = 5;
+                    setTimeout(() => {
+                        if (this.activePowerup !== 'shield') this.player.isInvincible = false;
+                        if (this.isPlaying) this.speed = saved;
+                    }, 3000);
+                }
+            }
+            collectCoin() {
+                this.coins++;
+                this.score += 50 * this.multiplier;
+                this.updateUI();
+            }
+            updateUI() {
+                this.scoreEl.innerText = "Score: " + Math.floor(this.score);
+                this.coinEl.innerText = "Coins: " + this.coins;
+                this.livesEl.innerText = "❤️".repeat(this.lives) + "🖤".repeat(3 - this.lives);
+            }
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                const delta = this.clock.getDelta();
+                if (this.isPlaying) {
+                    this.updatePowerups(delta);
+                    if (!this.player.isInvincible) this.speed += delta * 0.2;
+                    this.score += this.speed * delta * 5 * this.multiplier;
+                    this.updateUI();
+
+                    // Curve Effect DISABLED
+                    const curve = 0;
+                    this.camera.rotation.z = 0;
+                    this.camera.position.x = 0;
+
+                    this.world.update(delta, this.speed, this.score);
+                    // Pass 0 curve
+                    this.scenery.update(delta, this.speed, 0);
+                    this.player.update(delta);
+                    this.obstacleManager.update(delta, this.speed);
+
+                    // Collision Check
+                    const pBox = new THREE.Box3().setFromObject(this.player.mesh).expandByScalar(-0.1); // Reduced shrink
+                    for (let i = this.obstacleManager.obstacles.length - 1; i >= 0; i--) {
+                        const obs = this.obstacleManager.obstacles[i];
+                        let oBox = new THREE.Box3().setFromObject(obs.mesh);
+                        if (obs.type !== 'coin' && obs.type !== 'powerup') {
+                            oBox.expandByScalar(-0.2); // Only shrink harmful obstacles
+                        }
+                        // For coins, we keep the full box
+
+                        if (pBox.intersectsBox(oBox)) {
+                            if (obs.type === 'coin') {
+                                this.collectCoin();
+                                // Add a little scale up before removing?
+                                // Simplified: just remove.
+                                this.scene.remove(obs.mesh);
+                                this.obstacleManager.obstacles.splice(i, 1);
+                            } else if (obs.type === 'powerup') {
+                                this.activatePowerup(obs.powerType);
+                                this.scene.remove(obs.mesh);
+                                this.obstacleManager.obstacles.splice(i, 1);
+                            } else {
+                                if (this.activePowerup === 'giant') {
+                                    // Destroy obstacle
+                                    this.scene.remove(obs.mesh);
+                                    this.obstacleManager.obstacles.splice(i, 1);
+                                    this.score += 100;
+                                } else {
+                                    this.hit();
+                                    // Remove obstacle so we don't hit it twice? No, we have invincibility.
+                                }
+                            }
+                        }
+                    }
+                }
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+        new Game();
+    </script>
+</body>
+
+</html>
